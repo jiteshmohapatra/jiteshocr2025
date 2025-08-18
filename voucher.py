@@ -1,4 +1,3 @@
-
 import os
 import logging
 import psycopg2
@@ -9,6 +8,7 @@ from datetime import datetime
 from io import BytesIO
 from email.message import EmailMessage
 import smtplib
+import requests
 
 
 
@@ -362,6 +362,41 @@ def init_db():
 from datetime import datetime, timedelta
 import pytz
 
+def send_telegram_notification(transaction_id, account_name, amount):
+    """Send notification to Telegram when voucher is completed"""
+    try:
+        # Get BOT_TOKEN from environment or hardcode it
+        BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "YOUR_BOT_TOKEN_HERE")
+        CHAT_IDS = [-1002550870686]  # Your existing chat IDs from main.py
+        
+        message = (
+            f"✅ **Justification Letter Generated**\n"
+            f"━━━━━━━━━━━━━━━━━━\n"
+            f"📋 **Transaction ID:** {transaction_id}\n"
+            f"👤 **Account Name:** {account_name}\n"
+            f"💰 **Amount:** {amount}\n"
+            f"📄 **Status:** Completed Successfully\n"
+            f"🕒 **Time:** {datetime.now().strftime('%d-%b-%Y %H:%M:%S')}"
+        )
+        
+        url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+        
+        for chat_id in CHAT_IDS:
+            payload = {
+                "chat_id": chat_id,
+                "text": message,
+                "parse_mode": "Markdown"
+            }
+            
+            response = requests.post(url, json=payload)
+            if response.status_code == 200:
+                logging.info(f"✅ Telegram notification sent to chat {chat_id}")
+            else:
+                logging.error(f"❌ Failed to send Telegram notification to chat {chat_id}: {response.text}")
+                
+    except Exception as e:
+        logging.error(f"❌ Error sending Telegram notification: {e}")
+
 def get_last_24h_status():
     """Return pending and completed counts from last 24 hours as text, including pending transaction IDs."""
     try:
@@ -426,13 +461,14 @@ def get_last_24h_status():
         return "Error fetching status."
 
 
-# 👇 Render empty voucher form
+# 👇 Render voucher form with specific transaction data
 @voucher_app.route("/voucher", methods=["GET"])
 def voucher_form():
     try:
         conn = psycopg2.connect(**DATABASE_CONFIG)
         cur = conn.cursor()
 
+        # Get next serial number (this part stays the same)
         cur.execute("SELECT slno FROM brochure ORDER BY id DESC LIMIT 1;")
         last_slno_row = cur.fetchone()
 
@@ -442,19 +478,48 @@ def voucher_form():
             next_slno = f"BCPL{last_num + 1}"
         else:
             next_slno = "BCPL1"
-        # Fetch only transaction_id and amount from the latest extracted_receipt
-        cur.execute('''
-            SELECT transaction_id, amount
-            FROM extracted_receipts
-            ORDER BY created_at DESC
-            LIMIT 1;
-        ''')
-        row = cur.fetchone()
+
+        # ✅ NEW: Get specific transaction_id from URL parameter
+        transaction_id = request.args.get('transaction_id')
+        
+        if transaction_id and transaction_id != 'unknown':
+            # ✅ NEW: Fetch specific receipt data by transaction_id
+            cur.execute('''
+                SELECT transaction_id, amount
+                FROM extracted_receipts
+                WHERE transaction_id = %s
+                ORDER BY created_at DESC
+                LIMIT 1;
+            ''', (transaction_id,))
+            row = cur.fetchone()
+            
+            if not row:
+                logging.warning(f"Transaction ID {transaction_id} not found, falling back to latest")
+                # Fallback to latest if specific transaction not found
+                cur.execute('''
+                    SELECT transaction_id, amount
+                    FROM extracted_receipts
+                    ORDER BY created_at DESC
+                    LIMIT 1;
+                ''')
+                row = cur.fetchone()
+        else:
+            # Fallback to latest receipt if no specific ID provided
+            cur.execute('''
+                SELECT transaction_id, amount
+                FROM extracted_receipts
+                ORDER BY created_at DESC
+                LIMIT 1;
+            ''')
+            row = cur.fetchone()
+
         cur.close()
         conn.close()
-        logging.info(f"Fetched row: {row}")
+        
+        logging.info(f"Fetched row for transaction_id '{transaction_id}': {row}")
+        
         data = {
-            "Sl No" : next_slno,
+            "Sl No": next_slno,
             "transaction_id": row[0] if row else '',
             "amount": row[1] if row else ''
         }
@@ -463,7 +528,7 @@ def voucher_form():
 
     except Exception as e:
         logging.error(f"❌ Failed to fetch receipt data: {e}")
-        return render_template_string(VOUCHER_HTML, data={})
+        return render_template_string(VOUCHER_HTML, data={"Sl No": "BCPL1"})
 
 
 # 👇 Save voucher to DB after submission
@@ -525,12 +590,14 @@ def save_voucher():
         cur.close()
         conn.close()
 
-        # return send_file(
-        #     BytesIO(image_bytes),
-        #     mimetype='image/png',
-        #     as_attachment=True,
-        #     download_name=f"voucher_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
-        # )
+        # ✅ ADD THESE 4 LINES HERE
+        if transaction_id:
+            send_telegram_notification(
+                transaction_id=transaction_id,
+                account_name=data.get('account_name', 'Unknown'),
+                amount=data.get('amount', '0')
+            )
+
         return jsonify({"message": "✅ Voucher saved", "record_id": record_id})
     except Exception as e:
         logging.error(f"❌ Failed to save voucher: {e}")
@@ -580,8 +647,8 @@ def send_pdf_email():
 def send_pdf_email_multiple(pdf_bytes, file_name, recipients):
     SMTP_SERVER = 'smtp.gmail.com'   # <-- Replace with your SMTP server
     SMTP_PORT = 587                            # <-- Replace if different port is used
-    SMTP_USER = 'sethytrinatha25@gmail.com'      # <-- Replace with your email
-    SMTP_PASS = 'oxsguoxbzehignna'         # <-- Replace with your email password
+    SMTP_USER = 'bariflolabs@gmail.com'      # <-- Replace with your email
+    SMTP_PASS = 'gpgivlqkkbyullzw'         # <-- Replace with your email password
 
     msg = EmailMessage()
     msg['Subject'] = 'Payment Voucher PDF'

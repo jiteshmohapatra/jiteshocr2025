@@ -1,4 +1,4 @@
-# db.py
+# database.py
 
 import os
 import logging
@@ -69,13 +69,17 @@ def init_db():
         logging.error(f"❌ Error initializing database: {e}")
 
 def insert_extracted_receipt(user_id, category, fields):
+    """Insert extracted receipt data and return the record ID"""
     try:
         conn = psycopg2.connect(**DATABASE_CONFIG)
         cur = conn.cursor()
+        
+        # ✅ FIXED: Add RETURNING id to get the inserted record ID
         cur.execute('''
             INSERT INTO extracted_receipts (
                 user_id, category, amount, datetime, transaction_id, person_name, upi_id, status
             ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING id;
         ''', (
             user_id,
             category,
@@ -85,14 +89,21 @@ def insert_extracted_receipt(user_id, category, fields):
             fields.get("Person Name"),
             fields.get("UPI ID"),
             fields.get("status", "pending")  # Default to 'pending'
-            
         ))
+        
+        # ✅ FIXED: Get the returned record ID
+        record_id = cur.fetchone()[0]
+        
         conn.commit()
         cur.close()
         conn.close()
-        logging.info("📝 Receipt inserted into database.")
+        
+        logging.info(f"📝 Receipt inserted into database with ID: {record_id}")
+        return record_id  # ✅ FIXED: Return the record ID
+        
     except Exception as e:
         logging.error(f"❌ Failed to insert receipt: {e}")
+        return None  # Return None if insertion fails
 
 def insert_or_update_brochure(data):
     try:
@@ -104,9 +115,7 @@ def insert_or_update_brochure(data):
                 amount, time , reason, procured_from, location, receiver_signature
             )
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-        '''(
-            data
-        ))
+        ''', data)  # ✅ FIXED: Removed extra parentheses
          
         conn.commit()
         cur.close()
@@ -114,3 +123,39 @@ def insert_or_update_brochure(data):
         logging.info(f"✅ Brochure created ")
     except Exception as e:
         logging.error(f"❌ Failed to create brochure: {e}")
+
+# ✅ NEW FUNCTION: Get specific receipt data by transaction_id
+def get_receipt_by_transaction_id(transaction_id):
+    """Get receipt data by transaction_id"""
+    try:
+        conn = psycopg2.connect(**DATABASE_CONFIG)
+        cur = conn.cursor()
+        
+        cur.execute('''
+            SELECT id, transaction_id, amount, datetime, person_name, upi_id, status
+            FROM extracted_receipts
+            WHERE transaction_id = %s
+            ORDER BY created_at DESC
+            LIMIT 1;
+        ''', (transaction_id,))
+        
+        row = cur.fetchone()
+        cur.close()
+        conn.close()
+        
+        if row:
+            return {
+                'id': row[0],
+                'transaction_id': row[1],
+                'amount': row[2],
+                'datetime': row[3],
+                'person_name': row[4],
+                'upi_id': row[5],
+                'status': row[6]
+            }
+        else:
+            return None
+            
+    except Exception as e:
+        logging.error(f"❌ Failed to get receipt by transaction_id {transaction_id}: {e}")
+        return None

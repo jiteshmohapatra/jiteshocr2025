@@ -177,7 +177,7 @@ def extract_upi_id(text):
 # Callback handler for inline buttons
 async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    await query.answer()
+    await query.answer()   
     user_id = query.from_user.id
     data = query.data
 
@@ -212,6 +212,7 @@ async def process_receipt(query, user_id, category):
         if not text or len(text.strip()) < 10:
             await query.edit_message_text("⚠️ Image is unclear or unreadable.")
             return
+            
         if category in ["PhonePe", "Paytm", "GooglePay","Others"]:
             formatted = extract_limited_fields(text, category)
             fields = {}
@@ -222,18 +223,21 @@ async def process_receipt(query, user_id, category):
                         fields[key.strip()] = val.strip()
                     except ValueError:
                         continue
-            session_id = str(uuid.uuid4())
-            # image_base64 = base64.b64encode(image_stream.getvalue()).decode('utf-8')
-            # user_data[session_id] = {
-            #     "fields": fields,
-            #     "image_base64": image_base64,
-            #     "timestamp": time.time()
-            # }
-            insert_extracted_receipt(user_id, category, fields)
-            link = f"https://accounts.bc-pl.com/voucher?startapp=1"
-            await query.edit_message_text(f"✅ Data saved and waiting for voucher....\n\n🌐 Fill voucher: {link}")
+            
+            # ✅ CHANGED: Get the record ID from database insertion
+            record_id = insert_extracted_receipt(user_id, category, fields)
+            
+            if record_id:
+                # ✅ CHANGED: Create specific link with transaction_id parameter
+                transaction_id = fields.get('Transaction ID', 'unknown')
+                link = f"http://accounts.bc-pl.com/voucher?transaction_id={transaction_id}"
+                
+                await query.edit_message_text(f"✅ Data saved and waiting for voucher....\n\n🌐 Fill voucher: {link}")
+            else:
+                await query.edit_message_text("❌ Failed to save receipt data.")
         else:
             await query.edit_message_text("⚠️ Unsupported category.")
+            
     except Exception as e:
         logging.error(f"❌ Processing error: {e}")
         await query.edit_message_text("❌ Error while processing receipt.")
@@ -282,5 +286,4 @@ if __name__ == "__main__":
     app_telegram.run_polling()
 
     
-
 
