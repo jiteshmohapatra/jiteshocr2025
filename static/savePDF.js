@@ -7,7 +7,6 @@ const justifications = [
     'Travel expenses included local transport arrangements where Vendors provided hand-written receipts without GST components'
 ];
 
-
 const justificationMap = {
     'Diesel purchases': justifications[0],
     'Labour Charges': justifications[1],
@@ -37,7 +36,6 @@ function readBlobAsBase64(blob) {
         reader.readAsDataURL(blob);
     });
 }
-
 
 function drawHeader(doc, pageWidth) {
     const blueHeight = 30;
@@ -74,7 +72,6 @@ function drawHeader(doc, pageWidth) {
     doc.setTextColor(0, 102, 204);
     doc.text('BARIFLO CYBERNETICS PRIVATE LIMITED', pageWidth / 2, blueHeight + blackHeight + 10, { align: 'center' });
     doc.setFontSize(12);
-    // doc.text('PAYMENT VOUCHER', pageWidth / 2, blueHeight + blackHeight + 20, { align: 'center' });
 }
 
 function drawFooter(doc, pageNumber, totalPages, pageWidth, pageHeight) {
@@ -117,7 +114,6 @@ function readFileAsBase64(fileInput) {
     });
 }
 
-// Helper function to get image dimensions
 async function getImageDimensions(base64) {
     return new Promise((resolve) => {
         const img = new Image();
@@ -182,12 +178,61 @@ async function savePDF(recordId, callback) {
         
         const selectedJustification = justificationMap[justification] || '';
 
+        // Page generation with new order
         for (let page = 1; page <= totalPages; page++) {
             if (page > 1) doc.addPage();
             drawHeader(doc, pageWidth);
             drawFooter(doc, page, totalPages, pageWidth, pageHeight);
 
-            if (page === 1) {
+            // NEW PAGE ORDER:
+            // Page 1: Receipt (was page 4)
+            // Page 2: Voucher snapshot (was page 3) 
+            // Page 3: Main justification letter first part (was page 1)
+            // Page 4: Justification continuation + signature (was page 2)
+
+            if (page === 1 && receiptBase64) {
+                // RECEIPT PAGE (Originally page 4, now page 1)
+                doc.setFont('times', 'bold');
+                doc.setFontSize(16);
+                doc.text('Attached Receipt', pageWidth / 2, 50, { align: 'center' });
+
+                const marginTop = 60;
+                const marginBottom = 50;
+                const availableHeight = pageHeight - marginTop - marginBottom;
+                const availableWidth = pageWidth - 20;
+
+                doc.addImage(receiptBase64, 'JPEG', 10, marginTop, availableWidth, availableHeight);
+            
+            } else if ((page === 1 && !receiptBase64 && voucherImageBase64) || (page === 2 && receiptBase64 && voucherImageBase64)) {
+                // VOUCHER SNAPSHOT PAGE (Originally page 3, now page 2 if receipt exists, or page 1 if no receipt)
+                doc.setFont('times', 'bold');
+                doc.setFontSize(16);
+                doc.text('Voucher Snapshot', pageWidth / 2, 40, { align: 'center' });
+
+                const marginTop = 80;
+                const marginBottom = 50;
+                const marginHorizontal = 0;
+                const availableWidth = pageWidth - 2 * marginHorizontal;
+                const availableHeight = pageHeight - marginTop - marginBottom;
+
+                const { width: naturalWidth, height: naturalHeight } = await getImageDimensions(voucherImageBase64);
+                if (naturalWidth === 0 || naturalHeight === 0) {
+                    console.warn('Invalid voucher image dimensions');
+                    doc.text('Error: Unable to load voucher image', pageWidth / 2, pageHeight / 2, { align: 'center' });
+                } else {
+                    const imgWidth = pageWidth;
+                    const imgHeight = availableHeight;
+                    const imgX = 0;
+                    const imgY = marginTop;
+
+                    doc.addImage(voucherImageBase64, 'PNG', imgX, imgY, imgWidth, imgHeight, '', 'FAST');
+                }
+
+            } else if ((page === 1 && !receiptBase64 && !voucherImageBase64) || 
+                      (page === 2 && !voucherImageBase64 && receiptBase64) || 
+                      (page === 3 && receiptBase64 && voucherImageBase64) ||
+                      (page === 3 && !receiptBase64 && voucherImageBase64)) {
+                // MAIN JUSTIFICATION LETTER - FIRST PART (Originally page 1, now varies based on attachments)
                 doc.setFont('times', 'normal');
                 doc.setFontSize(12);
                 doc.setTextColor(0, 0, 0);
@@ -223,7 +268,7 @@ async function savePDF(recordId, callback) {
                 doc.text(`Amount Rs.:`, 20, y += 6);
                 doc.setFont('times', 'normal');
                 doc.setFontSize(12);
-                const cleanAmount = amount.replace(/[^\d.,]/g, ''); // Remove all non-digit, non-comma, non-period characters
+                const cleanAmount = amount.replace(/[^\d.,]/g, '');
                 doc.text(`${cleanAmount}`, 65, y);
 
                 doc.setFont('times', 'bold');
@@ -261,7 +306,9 @@ async function savePDF(recordId, callback) {
                     y += 12;
                 });
                 doc.setTextColor(0, 0, 0);
-            } else if (page === 2) {
+
+            } else {
+                // JUSTIFICATION CONTINUATION + SIGNATURE (Originally page 2, now last page)
                 let y = 70;
                 const fourth = justifications[3];
                 const isSelected = fourth === selectedJustification;
@@ -305,49 +352,8 @@ async function savePDF(recordId, callback) {
                     const stampX = pageWidth - imgWidth - 20;
                     doc.addImage(stampBase64, 'PNG', stampX, stampY, imgWidth, imgHeight);
                 }
-                    } else if (voucherImageBase64 && ((receiptBase64 && page === 3) || (!receiptBase64 && page === 3))) {
-                doc.setFont('times', 'bold');
-                doc.setFontSize(16);
-                doc.text('Voucher Snapshot', pageWidth / 2, 40, { align: 'center' });
-
-                const marginTop = 80; // Maintain to keep height
-                const marginBottom = 50; // Maintain to keep height
-                const marginHorizontal = 0; // Ensure no horizontal margins
-                const availableWidth = pageWidth - 2 * marginHorizontal; // Full page width (210mm)
-                const availableHeight = pageHeight - marginTop - marginBottom; // Maintain height (167mm)
-
-                // Get natural image dimensions
-                const { width: naturalWidth, height: naturalHeight } = await getImageDimensions(voucherImageBase64);
-                if (naturalWidth === 0 || naturalHeight === 0) {
-                    console.warn('Invalid voucher image dimensions');
-                    doc.text('Error: Unable to load voucher image', pageWidth / 2, pageHeight / 2, { align: 'center' });
-                } else {
-                    // Force full width and adjust height to fit, ignoring aspect ratio for width
-                    const imgWidth = pageWidth; // Force full width (210mm)
-                    const imgHeight = availableHeight; // Limit to available height (167mm)
-
-                    // Position image to fill the page
-                    const imgX = 0; // Start at left edge for full width
-                    const imgY = marginTop;
-
-                    // Add image with high quality, stretching to full width
-                    doc.addImage(voucherImageBase64, 'PNG', imgX, imgY, imgWidth, imgHeight, '', 'FAST');
-                }
-
-            } else if (receiptBase64 && ((voucherImageBase64 && page === 4) || (!voucherImageBase64 && page === 3))) {
-                doc.setFont('times', 'bold');
-                doc.setFontSize(16);
-                doc.text('Attached Receipt', pageWidth / 2, 50, { align: 'center' });
-
-                const marginTop = 60;
-                const marginBottom = 50;
-                const availableHeight = pageHeight - marginTop - marginBottom;
-                const availableWidth = pageWidth - 20;
-
-                doc.addImage(receiptBase64, 'JPEG', 10, marginTop, availableWidth, availableHeight);
             }
         }
-
 
         const safeName = fullName.replace(/\s+/g, '_');
         const fileName = `Justification_${safeName}_${Date.now()}.pdf`;
@@ -365,29 +371,29 @@ async function savePDF(recordId, callback) {
             "acct.bariflo@outlook.com",
             "sangram@bariflolabs.com",
             "human@bariflolabs.com"
-          ];
-  
-          fetch('/send_pdf_email', {
+        ];
+
+        fetch('/send_pdf_email', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              pdfBase64,
-              fileName,
-              recipients
+                pdfBase64,
+                fileName,
+                recipients
             })
-          })
-          .then(res => res.json())
-          .then(data => {
+        })
+        .then(res => res.json())
+        .then(data => {
             if(data.success){
-              alert('✅ Mail send successfully!');
+                alert('✅ Mail send successfully!');
             } else {
-              alert('⚠️ Failed to send PDF email.');
+                alert('⚠️ Failed to send PDF email.');
             }
-          })
-          .catch(err => {
+        })
+        .catch(err => {
             console.error('Error sending PDF email:', err);
             alert('❌ Error sending email.');
-          });
+        });
 
         callback({ pdfBase64, fileName });
 

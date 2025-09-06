@@ -1,5 +1,4 @@
 # database.py
-
 import os
 import logging
 import psycopg2
@@ -159,3 +158,8 @@ def get_receipt_by_transaction_id(transaction_id):
     except Exception as e:
         logging.error(f"❌ Failed to get receipt by transaction_id {transaction_id}: {e}")
         return None
+
+
+
+
+        

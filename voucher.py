@@ -23,10 +23,11 @@ LOGO_PATH = "static/logo.png"
 
 # Database Config
 DATABASE_CONFIG = {
-    'host': 'bcpostgressqlserver.postgres.database.azure.com',
+    'host': 'bcpostgressqlserver12.postgres.database.azure.com',
     'database': 'Bfl_ocr',
     'user': 'Vertoxlabs',
-    'password': 'Vtx@2025',
+    'password': 'Vtx@mru@#5951#new',
+
 }
 
 VOUCHER_HTML = """
@@ -317,10 +318,10 @@ LOGO_PATH = "static/logo.png"
 
 # Database Config
 DATABASE_CONFIG = {
-    'host': 'bcpostgressqlserver.postgres.database.azure.com',
+    'host': 'bcpostgressqlserver12.postgres.database.azure.com',
     'database': 'Bfl_ocr',
     'user': 'Vertoxlabs',
-    'password': 'Vtx@2025',
+    'password': 'Vtx@mru@#5951#new',
 }
 
 # Initialize the database
