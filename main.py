@@ -353,7 +353,7 @@ def send_daily_status():
 def start_voucher_server():
     thread = threading.Thread(
         target=run_voucher_app,
-        kwargs={'host': '0.0.0.0', 'port': 5000, 'use_reloader': False},
+        kwargs={'host': '0.0.0.0', 'port': 5001, 'use_reloader': False},
         daemon=True
     )
     thread.start()
