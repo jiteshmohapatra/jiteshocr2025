@@ -303,6 +303,8 @@ VOUCHER_HTML = """
 from flask import Flask, render_template_string, request, jsonify, send_file
 from datetime import datetime ,timedelta
 from io import BytesIO
+import logging
+logging.basicConfig(level=logging.INFO)
 
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -630,8 +632,8 @@ def send_pdf_email():
         pdf_base64 = data.get('pdfBase64')
         file_name = data.get('fileName', 'voucher.pdf')
         recipients = data.get('recipients', [])
-        print("DEBUG: Recipients received from frontend =>", recipients)
-        print("DEBUG: File being sent =>", file_name)
+        logging.info("DEBUG: Recipients received from frontend => %s", recipients)
+        logging.info("DEBUG: File being sent => %s", file_name)
 
         if not pdf_base64 or not recipients:
             return jsonify({'success': False, 'error': 'Missing PDF or recipients'}), 400
