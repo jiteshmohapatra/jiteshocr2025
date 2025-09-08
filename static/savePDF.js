@@ -365,12 +365,8 @@ async function savePDF(recordId, callback) {
 
         const recipients = [
             "cao@bariflolabs.com",
-            "biswaranjan@bariflolabs.com",
-            "sheetal@bariflolabs.com",
-            "mech@bariflolabs.com",
-            "acct.bariflo@outlook.com",
-            "sangram@bariflolabs.com",
-            "human@bariflolabs.com"
+            "acct.bariflo@outlook.com"
+            
         ];
 
         fetch('/send_pdf_email', {
