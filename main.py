@@ -54,7 +54,7 @@ logging.basicConfig(level=logging.INFO)
 # State management
 user_images = {}   # user_id -> bytes (kept until success)
 user_state = {}    # user_id -> {"stage": "..."}
-CHAT_IDS = [-1002550870686]
+CHAT_IDS = [-1003283341507]
 
 
 # ---------- Keyboards ----------
@@ -308,7 +308,7 @@ async def process_receipt(query, user_id, category):
 
             if record_id:
                 transaction_id = fields.get('Transaction ID', 'unknown')
-                link = f"https://accounts.bc-pl.com/voucher?transaction_id={transaction_id}"
+                link = f"http://192.168.1.41/voucher?transaction_id={transaction_id}"
 
                 await query.edit_message_text(
                     f"✅ Data saved and waiting for voucher....\n\n🌐 Fill voucher: {link}"
