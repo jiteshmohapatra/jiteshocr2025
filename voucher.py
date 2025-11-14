@@ -1,16 +1,17 @@
+
 import os
 import logging
 import psycopg2
 import base64
 import uuid
 from flask import Flask, render_template_string, request, jsonify, send_file
-from datetime import datetime
+from datetime import datetime, timedelta
 from io import BytesIO
 from email.message import EmailMessage
 import smtplib
 import requests
-
-
+from apscheduler.schedulers.background import BackgroundScheduler
+import pytz
 
 # Shared storage for session data
 voucher_data = {}
@@ -27,8 +28,10 @@ DATABASE_CONFIG = {
     'database': 'Bfl_ocr',
     'user': 'Vertoxlabs',
     'password': 'Vtx@mru@#5951#new',
-
 }
+
+# Logging
+logging.basicConfig(level=logging.INFO)
 
 VOUCHER_HTML = """
 <!DOCTYPE html>
@@ -37,6 +40,7 @@ VOUCHER_HTML = """
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Payment Voucher</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
     <style>
         body {
             font-family: Arial, sans-serif;
@@ -120,9 +124,25 @@ VOUCHER_HTML = """
         .btn:hover {
             background: #0056b3;
         }
+        .gst-mode-note {
+            background: #fff3cd;
+            border: 1px solid #ffc107;
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+            color: #856404;
+        }
     </style>
 </head>
 <body>
+    <input type="hidden" id="voucher_type" value="{{ voucher_type }}">
+    
+    {% if voucher_type == 'gstbill' %}
+    <div class="gst-mode-note">
+        <strong>📋 GST Bill Mode:</strong> Please upload PDF file only in "Additional Receipt" field.
+    </div>
+    {% endif %}
+
     <div class="header">
         <img src="/static/logo.png" alt="Company Logo">
         <div class="header-text">
@@ -153,13 +173,12 @@ VOUCHER_HTML = """
             <input type="text" id="credit" class="input" value="{{ data.transaction_id or '' }}">
             <input type="hidden" id="transaction_id" value="{{ data.transaction_id or '' }}">
             </td>
-            
         </tr>
         <tr>
             <td class="label">Amount (Rs.)</td>
             <td colspan="3"><input type="text" id="amount" class="input" value="{{ data.amount or '' }}"></td>
         </tr>
-      <tr>
+        <tr>
             <td class="label">Time</td>
             <td colspan="3"><input type="time" id="time" class="input" value="{{ data.get('Time', '') }}"></td>
         </tr>
@@ -186,7 +205,13 @@ VOUCHER_HTML = """
         
         <tr>
             <td class="label">Additional Receipt</td>
-            <td colspan="3"><input type="file" id="additional_receipt" class="input" accept="image/*,application/pdf"></td>
+            <td colspan="3">
+                <input type="file" id="additional_receipt" class="input" 
+                    accept="{% if voucher_type == 'gstbill' %}application/pdf{% else %}image/*,application/pdf{% endif %}">
+                {% if voucher_type == 'gstbill' %}
+                <small style="color: #dc3545;">PDF only</small>
+                {% endif %}
+            </td>
         </tr>
         <tr>
             <td class="label">Additional Location</td>
@@ -211,6 +236,7 @@ VOUCHER_HTML = """
 
 <script>
     function saveVoucher() {
+        const voucherType = document.getElementById('voucher_type').value;
         const form = document.body;
 
         html2canvas(form).then(canvas => {
@@ -230,6 +256,7 @@ VOUCHER_HTML = """
             formData.append('location', document.getElementById('location').value);
             formData.append('receiver_signature', document.getElementById('receiver_signature').value);
             formData.append('transaction_id', document.getElementById('transaction_id').value);
+            formData.append('voucher_type', voucherType);
 
             const fileInput1 = document.getElementById('additional_receipt');
             if (fileInput1.files.length > 0) {
@@ -245,7 +272,6 @@ VOUCHER_HTML = """
                 formData.append('upload_stamp', fileInput2.files[0]);
             }
 
-            // 🔁 Change this to fetch and then trigger PDF
             fetch(`/save_voucher`, {
                 method: 'POST',
                 body: formData
@@ -259,7 +285,7 @@ VOUCHER_HTML = """
                     throw new Error("No record ID returned from server.");
                 }
 
-                // 1️⃣ Download PNG image from voucher image endpoint
+                // Both UPI and GST Bill: Download PNG first, then generate PDF
                 fetch(`/voucher_image/${result.record_id}`)
                     .then(imgResp => {
                         if (!imgResp.ok) throw new Error("Failed to fetch voucher image.");
@@ -273,9 +299,13 @@ VOUCHER_HTML = """
                         imageLink.click();
                         imageLink.remove();
 
-                        // 2️⃣ Generate and download PDF
+                        // Then generate PDF based on type
                         savePDF(result.record_id, () => {
-                            alert("✅ Voucher saved and PDF downloaded!");
+                            if (voucherType === 'gstbill') {
+                                alert("✅ GST Bill voucher and PDF downloaded!");
+                            } else {
+                                alert("✅ Voucher saved and PDF downloaded!");
+                            }
                         });
                     })
                     .catch(imgErr => {
@@ -283,7 +313,11 @@ VOUCHER_HTML = """
                         alert("⚠️ Voucher saved, but image fetch failed.");
                         // Still generate the PDF even if image failed
                         savePDF(result.record_id, () => {
-                            alert("✅ Voucher saved and PDF downloaded!");
+                            if (voucherType === 'gstbill') {
+                                alert("✅ GST Bill PDF downloaded!");
+                            } else {
+                                alert("✅ Voucher saved and PDF downloaded!");
+                            }
                         });
                     });
             })
@@ -300,31 +334,6 @@ VOUCHER_HTML = """
 </html>
 """
 
-from flask import Flask, render_template_string, request, jsonify, send_file
-from datetime import datetime ,timedelta
-from io import BytesIO
-import logging
-logging.basicConfig(level=logging.INFO)
-
-
-from apscheduler.schedulers.background import BackgroundScheduler
-import pytz
-# Shared storage for session data
-voucher_data = {}
-
-# Flask app
-voucher_app = Flask(__name__)
-
-# Path to your logo file (place logo.png in a folder called 'static')
-LOGO_PATH = "static/logo.png"
-
-# Database Config
-DATABASE_CONFIG = {
-    'host': 'bcpostgressqlserver12.postgres.database.azure.com',
-    'database': 'Bfl_ocr',
-    'user': 'Vertoxlabs',
-    'password': 'Vtx@mru@#5951#new',
-}
 
 # Initialize the database
 def init_db():
@@ -360,17 +369,12 @@ def init_db():
         logging.error(f"❌ Failed to init DB: {e}")
 
 
-
-# 🆕 New function to get pending/completed counts from last 24 hours
-from datetime import datetime, timedelta
-import pytz
-
 def send_telegram_notification(transaction_id, account_name, amount):
     """Send notification to Telegram when voucher is completed"""
     try:
         # Get BOT_TOKEN from environment or hardcode it
         BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "YOUR_BOT_TOKEN_HERE")
-        CHAT_IDS = [-1003283341507]  # Your existing chat IDs from main.py
+        CHAT_IDS = [-1002550870686]  # Your existing chat IDs from main.py
         
         message = (
             f"✅ **Justification Letter Generated**\n"
@@ -400,6 +404,43 @@ def send_telegram_notification(transaction_id, account_name, amount):
     except Exception as e:
         logging.error(f"❌ Error sending Telegram notification: {e}")
 
+
+def send_gst_bill_notification(transaction_id, account_name, amount):
+    """Send notification to Telegram when GST Bill voucher is completed"""
+    try:
+        # Get BOT_TOKEN from environment or hardcode it
+        BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "YOUR_BOT_TOKEN_HERE")
+        CHAT_IDS = [-1002550870686]  # Your existing chat IDs from main.py
+        
+        message = (
+            f"✅ **GST Bill Generated**\n"
+            f"━━━━━━━━━━━━━━━━━━\n"
+            f"📋 **Transaction ID:** {transaction_id}\n"
+            f"👤 **Account Name:** {account_name}\n"
+            f"💰 **Amount:** {amount}\n"
+            f"📄 **Status:** Completed Successfully\n"
+            f"🕒 **Time:** {datetime.now().strftime('%d-%b-%Y %H:%M:%S')}"
+        )
+        
+        url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+        
+        for chat_id in CHAT_IDS:
+            payload = {
+                "chat_id": chat_id,
+                "text": message,
+                "parse_mode": "Markdown"
+            }
+            
+            response = requests.post(url, json=payload)
+            if response.status_code == 200:
+                logging.info(f"✅ GST Bill notification sent to chat {chat_id}")
+            else:
+                logging.error(f"❌ Failed to send GST Bill notification to chat {chat_id}: {response.text}")
+                
+    except Exception as e:
+        logging.error(f"❌ Error sending GST Bill notification: {e}")
+
+
 def get_last_24h_status():
     """Return pending and completed counts from last 24 hours as text, including pending transaction IDs."""
     try:
@@ -425,28 +466,25 @@ def get_last_24h_status():
             elif status and status.lower() == "completed":
                 completed_count = count
 
-        # 🆕 Get transaction IDs for pending tasks
+        # Get transaction IDs for pending tasks
         cur.execute("""
-            SELECT transaction_id ,person_name
+            SELECT transaction_id, person_name
             FROM extracted_receipts
             WHERE created_at >= %s AND LOWER(status) = 'pending'
             ORDER BY created_at DESC;
         """, (yesterday,))
         pending_records = cur.fetchall()
 
-
         cur.close()
         conn.close()
 
         # Format pending IDs (limit to avoid huge messages)
         if pending_records:
-            pending_list = "\n".join([f"🔹 {txn} — {name}" for txn, name in pending_records[:10]]
-            )  # show up to 10
+            pending_list = "\n".join([f"🔹 {txn} — {name}" for txn, name in pending_records[:10]])
             if len(pending_records) > 10:
                 pending_list += f"\n... and {len(pending_records) - 10} more"
         else:
             pending_list = "✅ No pending tasks in last 24h"
-
 
         return (
             "📢 **Daily Work Summary (Last 24h)**\n"
@@ -458,20 +496,19 @@ def get_last_24h_status():
             f"📝 **Waiting For Justification Letter:**\n{pending_list}"
         )
 
-
     except Exception as e:
         logging.error(f"❌ Error getting status: {e}")
         return "Error fetching status."
 
 
-# 👇 Render voucher form with specific transaction data
+# Render voucher form with specific transaction data
 @voucher_app.route("/voucher", methods=["GET"])
 def voucher_form():
     try:
         conn = psycopg2.connect(**DATABASE_CONFIG)
         cur = conn.cursor()
 
-        # Get next serial number (this part stays the same)
+        # Get next serial number
         cur.execute("SELECT slno FROM brochure ORDER BY id DESC LIMIT 1;")
         last_slno_row = cur.fetchone()
 
@@ -482,11 +519,12 @@ def voucher_form():
         else:
             next_slno = "BCPL1"
 
-        # ✅ NEW: Get specific transaction_id from URL parameter
+        # Get transaction_id and type from URL
         transaction_id = request.args.get('transaction_id')
+        voucher_type = request.args.get('type', '').lower()
         
         if transaction_id and transaction_id != 'unknown':
-            # ✅ NEW: Fetch specific receipt data by transaction_id
+            # Fetch specific receipt data by transaction_id
             cur.execute('''
                 SELECT transaction_id, amount
                 FROM extracted_receipts
@@ -527,14 +565,14 @@ def voucher_form():
             "amount": row[1] if row else ''
         }
 
-        return render_template_string(VOUCHER_HTML, data=data)
+        return render_template_string(VOUCHER_HTML, data=data, voucher_type=voucher_type)
 
     except Exception as e:
         logging.error(f"❌ Failed to fetch receipt data: {e}")
-        return render_template_string(VOUCHER_HTML, data={"Sl No": "BCPL1"})
+        return render_template_string(VOUCHER_HTML, data={"Sl No": "BCPL1"}, voucher_type='')
 
 
-# 👇 Save voucher to DB after submission
+# Save voucher to DB after submission
 @voucher_app.route('/save_voucher', methods=['POST'])
 def save_voucher():
     try:
@@ -555,9 +593,9 @@ def save_voucher():
         cur.execute('''
             INSERT INTO brochure (
                 slno, date, account_name, debit, credit, amount, time,
-                reason, procured_from, location, additional_receipt,additional_receipt2,
+                reason, procured_from, location, additional_receipt, additional_receipt2,
                 upload_stamp, receiver_signature, image
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,%s)
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING id;
         ''', (
             data['slno'],
@@ -579,8 +617,11 @@ def save_voucher():
         print("444444444")
         
         record_id = cur.fetchone()[0]
-          # 2️⃣ Update status in extracted_receipts
+        
+        # Update status in extracted_receipts
         transaction_id = data.get("transaction_id")
+        voucher_type = data.get("voucher_type", "")
+        
         if transaction_id:
             cur.execute('''
                 UPDATE extracted_receipts
@@ -593,20 +634,29 @@ def save_voucher():
         cur.close()
         conn.close()
 
-        # ✅ ADD THESE 4 LINES HERE
+        # Send Telegram notification for both UPI and GST Bill
         if transaction_id:
-            send_telegram_notification(
-                transaction_id=transaction_id,
-                account_name=data.get('account_name', 'Unknown'),
-                amount=data.get('amount', '0')
-            )
+            # Customize message based on voucher type
+            if voucher_type == 'gstbill':
+                send_gst_bill_notification(
+                    transaction_id=transaction_id,
+                    account_name=data.get('account_name', 'Unknown'),
+                    amount=data.get('amount', '0')
+                )
+            else:
+                send_telegram_notification(
+                    transaction_id=transaction_id,
+                    account_name=data.get('account_name', 'Unknown'),
+                    amount=data.get('amount', '0')
+                )
 
         return jsonify({"message": "✅ Voucher saved", "record_id": record_id})
     except Exception as e:
         logging.error(f"❌ Failed to save voucher: {e}")
         return jsonify({"message": "❌ Failed to save voucher."}), 500
 
-# 🔄 Optional route: serves only image if needed later (you can delete if unused)
+
+# Serves voucher image
 @voucher_app.route('/voucher_image/<int:record_id>')
 def get_voucher_image(record_id):
     try:
@@ -622,6 +672,26 @@ def get_voucher_image(record_id):
             return "No image found", 404
     except Exception as e:
         logging.error(f"❌ Error retrieving voucher image: {e}")
+        return "Server error", 500
+
+
+# New route to fetch the uploaded PDF
+@voucher_app.route('/get_uploaded_pdf/<int:record_id>')
+def get_uploaded_pdf(record_id):
+    try:
+        conn = psycopg2.connect(**DATABASE_CONFIG)
+        cur = conn.cursor()
+        cur.execute('SELECT additional_receipt FROM brochure WHERE id = %s', (record_id,))
+        row = cur.fetchone()
+        cur.close()
+        conn.close()
+        
+        if row and row[0]:
+            return send_file(BytesIO(row[0]), mimetype='application/pdf', as_attachment=False)
+        else:
+            return "No PDF found", 404
+    except Exception as e:
+        logging.error(f"❌ Error retrieving PDF: {e}")
         return "Server error", 500
 
 
@@ -648,12 +718,13 @@ def send_pdf_email():
         logging.error(f"❌ Error sending PDF email: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
 
+
 # Helper function to send PDF email to multiple recipients
 def send_pdf_email_multiple(pdf_bytes, file_name, recipients):
-    SMTP_SERVER = 'smtp.gmail.com'   # <-- Replace with your SMTP server
-    SMTP_PORT = 587                            # <-- Replace if different port is used
-    SMTP_USER = 'jiteshmohapatra2000@gmail.com'      # <-- Replace with your email
-    SMTP_PASS = 'zyjxymjwemhmulzt'         # <-- Replace with your email password
+    SMTP_SERVER = 'smtp.gmail.com'
+    SMTP_PORT = 587
+    SMTP_USER = 'jiteshmohapatra2000@gmail.com'
+    SMTP_PASS = 'qfidfcrolhbbdwjh'
 
     msg = EmailMessage()
     msg['Subject'] = 'Payment Voucher PDF'
@@ -666,7 +737,8 @@ def send_pdf_email_multiple(pdf_bytes, file_name, recipients):
     with smtplib.SMTP(SMTP_SERVER, SMTP_PORT) as smtp:
         smtp.starttls()
         smtp.login(SMTP_USER, SMTP_PASS)
-        smtp.send_message(msg)        
+        smtp.send_message(msg)
+
 
 # Run
 def run_voucher_app(host='0.0.0.0', port=5000, use_reloader=False):

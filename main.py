@@ -1,4 +1,3 @@
-# main.py
 
 import os
 import time
@@ -31,14 +30,11 @@ from word2number import w2n
 
 # Flask apps
 from flask import Flask
-
-from voucher import voucher_app, run_voucher_app
+from voucher import voucher_app, run_voucher_app, get_last_24h_status
 
 # DB operations
 from database import init_db, insert_extracted_receipt, insert_or_update_brochure
 
-# 🆕 Add these
-from voucher import get_last_24h_status
 from apscheduler.schedulers.background import BackgroundScheduler
 
 # Load environment
@@ -52,20 +48,21 @@ API_URL = AZURE_ENDPOINT + 'vision/v3.2/read/analyze'
 logging.basicConfig(level=logging.INFO)
 
 # State management
-user_images = {}   # user_id -> bytes (kept until success)
-user_state = {}    # user_id -> {"stage": "..."}
-CHAT_IDS = [-1003283341507]
+user_images = {}
+user_state = {}
+CHAT_IDS = [-1002550870686]
 
 
 # ---------- Keyboards ----------
 def main_category_keyboard():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("💳 UPI", callback_data="upi")],
-        [InlineKeyboardButton("📄 Voucher", callback_data="voucher")]
+        [InlineKeyboardButton("📄 Voucher", callback_data="voucher")],
+        [InlineKeyboardButton("🧾 GST Bill", callback_data="gstbill")]
     ])
 
+
 def upi_subtype_keyboard():
-    # ⬇️ Your exact emoji style preserved
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("\U0001F7E3 PhonePe", callback_data="PhonePe"),
          InlineKeyboardButton("\U0001F537 Paytm", callback_data="Paytm"),
@@ -73,8 +70,8 @@ def upi_subtype_keyboard():
          InlineKeyboardButton("\U0001F7E2 Others", callback_data="Others")]
     ])
 
+
 def retry_keyboard(callback_data):
-    # Minimal text-only retry button
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("🔄 Retry", callback_data=callback_data)]
     ])
@@ -84,45 +81,29 @@ def retry_keyboard(callback_data):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     keyboard = [["start"]]
     reply_markup = ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=False)
-    await update.message.reply_text("📸 Send a receipt image (UPI or Voucher):", reply_markup=reply_markup)
+    await update.message.reply_text("📸 Send a receipt image (UPI, Voucher, or GST Bill):", reply_markup=reply_markup)
 
 
 async def handle_image(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """
-    Receives image and shows main category.
-    On any failure: show ONLY a Retry button (no error text).
-    """
     try:
         await update.message.reply_text("🖼️ Image received.", reply_markup=ReplyKeyboardRemove())
-
         user_id = update.message.from_user.id
         photo = update.message.photo[-1]
         file_id = photo.file_id
-
-        # Save last file_id for retrying a failed download
         context.user_data["last_file_id"] = file_id
-
-        # Download bytes
         file = await context.bot.get_file(file_id)
         file_bytes = await file.download_as_bytearray()
-
-        # Save the image in memory and stage
         user_images[user_id] = file_bytes
         user_state[user_id] = {"stage": "main_category"}
-
         await update.message.reply_text("🔘 Choose the receipt type:", reply_markup=main_category_keyboard())
-
     except Exception as e:
         logging.error(f"Image error: {e}")
-        # Show ONLY Retry button; on retry we attempt to re-download using last_file_id
         await update.message.reply_text("Tap Retry:", reply_markup=retry_keyboard("retry_image_upload"))
 
 
+# ---------- OCR & Parsing ----------
 def extract_text_from_image(image_stream):
-    headers = {
-        'Ocp-Apim-Subscription-Key': AZURE_KEY,
-        'Content-Type': 'application/octet-stream'
-    }
+    headers = {'Ocp-Apim-Subscription-Key': AZURE_KEY, 'Content-Type': 'application/octet-stream'}
     response = requests.post(API_URL, headers=headers, data=image_stream.getvalue())
     if response.status_code != 202:
         return None
@@ -142,7 +123,6 @@ def extract_text_from_image(image_stream):
     return "\n".join(lines)
 
 
-# Extract limited fields based on category
 def extract_limited_fields(text, category):
     return "\n".join([
         f"• Amount: {extract_amount(text)}",
@@ -152,17 +132,14 @@ def extract_limited_fields(text, category):
         f"• UPI ID: {extract_upi_id(text)}"
     ])
 
-# Extract amount like ₹1,234.56
+
 def extract_amount(text):
     match = re.search(r'₹\s?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?', text)
     return match.group(0).strip() if match else "Not Found"
 
-# Extract datetime from formats like "28 Feb 2025, 21:39" or "21:39 on 28 Feb 2025"
+
 def extract_datetime(text):
     match = re.search(r'(\d{1,2}:\d{2})\s*(?:am|pm)?\s+on\s+(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})', text, re.IGNORECASE)
-    if match:
-        return f"{match.group(1)} on {match.group(2)}"
-    match = re.search(r'(\d{1,2}:\d{2})\s+on\s+(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})', text)
     if match:
         return f"{match.group(1)} on {match.group(2)}"
     match = re.search(r'(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}),?\s+(\d{1,2}:\d{2})', text)
@@ -171,9 +148,11 @@ def extract_datetime(text):
     match = re.search(r'\d{1,2}/\d{1,2}/\d{4}[ \t]+\d{1,2}:\d{2}', text)
     return match.group(0).strip() if match else "Not Found"
 
+
 def extract_transaction_id(text):
     match = re.search(r'Transaction\s*ID\s*[:\s]*([A-Z0-9]{12,})', text, re.IGNORECASE)
     return match.group(1) if match else "Not Found"
+
 
 def extract_person_name(text):
     match = re.search(r'Paid to\s*\n?\s*([A-Z][A-Z\s.]{3,})', text, re.IGNORECASE)
@@ -187,12 +166,13 @@ def extract_person_name(text):
         return match.group(1).strip()
     return "Not Found"
 
+
 def extract_upi_id(text):
     match = re.search(r'\b[\w.\-]+@[\w]+\b', text)
     return match.group(0).strip() if match else "Not Found"
 
 
-# ---------- Unified callback handler (ALL inline buttons) ----------
+# ---------- Callback handler ----------
 async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
@@ -200,9 +180,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     data = query.data
     stage = user_state.get(user_id, {}).get("stage")
 
-    # ----- Retry branches -----
     if data == "retry_image_upload":
-        # Try to rebuild user_images[user_id] using last_file_id
         file_id = context.user_data.get("last_file_id")
         if file_id:
             try:
@@ -214,31 +192,25 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return
             except Exception as e:
                 logging.error(f"Retry image download failed: {e}")
-        # If we reach here, we have no image available to retry cleanly
         await query.edit_message_text("Tap Retry:", reply_markup=retry_keyboard("retry_image_upload"))
         return
 
     if data == "retry_upi_menu":
-        # Re-show UPI subtype menu (only if we have an image)
         if user_id in user_images:
             user_state[user_id] = {"stage": "upi_subtype"}
             await query.edit_message_text("💡 Choose UPI type:", reply_markup=upi_subtype_keyboard())
         else:
-            # No image in memory; keep offering retry (no error text)
             await query.edit_message_text("Tap Retry:", reply_markup=retry_keyboard("retry_image_upload"))
         return
 
     if data.startswith("retry_process_"):
-        # Retry processing for a specific category
         category = data.replace("retry_process_", "")
         await process_receipt(query, user_id, category)
         return
 
     # ----- Normal flow -----
-    # Require image for category flows; if missing: show ONLY Retry
-    if data in ("upi", "voucher", "PhonePe", "Paytm", "GooglePay", "Others"):
+    if data in ("upi", "voucher", "gstbill", "PhonePe", "Paytm", "GooglePay", "Others"):
         if user_id not in user_images:
-            # Instead of "Please send a receipt image first" -> show retry
             await query.edit_message_text("Tap Retry:", reply_markup=retry_keyboard("retry_image_upload"))
             return
 
@@ -247,96 +219,70 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             user_state[user_id]["stage"] = "upi_subtype"
             await query.edit_message_text("💡 Choose UPI type:", reply_markup=upi_subtype_keyboard())
             return
+        elif data == "gstbill":
+            user_state[user_id]["stage"] = "upi_subtype"
+            user_state[user_id]["category"] = "gstbill"
+            await query.edit_message_text("💡 Choose UPI type for GST Bill:", reply_markup=upi_subtype_keyboard())
+            return
         elif data == "voucher":
-            # (Optional) handle voucher path; for now just show a retryable stub
             await query.edit_message_text("Tap Retry:", reply_markup=retry_keyboard("retry_upi_menu"))
             return
         else:
-            # Unexpected -> re-show main menu via retry
             await query.edit_message_text("Tap Retry:", reply_markup=retry_keyboard("retry_image_upload"))
             return
 
     if stage == "upi_subtype":
         if data in ["PhonePe", "Paytm", "GooglePay", "Others"]:
-            # Save last chosen category (for potential future use)
             context.user_data["last_category"] = data
             user_state[user_id]["stage"] = "final"
-            await process_receipt(query, user_id, category=data)
+
+            if user_state[user_id].get("category") == "gstbill":
+                await process_receipt(query, user_id, category="gstbill_" + data)
+            else:
+                await process_receipt(query, user_id, category=data)
             return
         else:
-            # If user taps again or invalid -> re-show subtype via retry
             await query.edit_message_text("Tap Retry:", reply_markup=retry_keyboard("retry_upi_menu"))
             return
 
-    # If stage unknown, gracefully offer a retry to rebuild state
     await query.edit_message_text("Tap Retry:", reply_markup=retry_keyboard("retry_image_upload"))
 
 
 async def process_receipt(query, user_id, category):
-    """
-    Run OCR + extract + save.
-    - DOES NOT pop user_images on start (prevents double-tap problem)
-    - Cleans up image only after success
-    - On any failure: show ONLY a Retry button for the specific category
-    """
     try:
-        # ✅ Keep image until success
         image_stream = BytesIO(user_images[user_id])
         text = extract_text_from_image(image_stream)
-
         if not text or len(text.strip()) < 10:
-            # Show only Retry button for this category
-            await query.edit_message_text(
-                "Tap Retry:",
-                reply_markup=retry_keyboard(f"retry_process_{category}")
-            )
+            await query.edit_message_text("Tap Retry:", reply_markup=retry_keyboard(f"retry_process_{category}"))
             return
 
-        if category in ["PhonePe", "Paytm", "GooglePay", "Others"]:
-            formatted = extract_limited_fields(text, category)
-            fields = {}
-            for line in formatted.splitlines():
-                if line.startswith("• "):
-                    try:
-                        key, val = line[2:].split(":", 1)
-                        fields[key.strip()] = val.strip()
-                    except ValueError:
-                        continue
+        formatted = extract_limited_fields(text, category)
+        fields = {}
+        for line in formatted.splitlines():
+            if line.startswith("• "):
+                try:
+                    key, val = line[2:].split(":", 1)
+                    fields[key.strip()] = val.strip()
+                except ValueError:
+                    continue
 
-            # Save to DB
-            record_id = insert_extracted_receipt(user_id, category, fields)
-
-            if record_id:
-                transaction_id = fields.get('Transaction ID', 'unknown')
-                link = f"http://192.168.1.41/voucher?transaction_id={transaction_id}"
-
-                await query.edit_message_text(
-                    f"✅ Data saved and waiting for voucher....\n\n🌐 Fill voucher: {link}"
-                )
-
-                # ✅ Cleanup image only after success
-                if user_id in user_images:
-                    del user_images[user_id]
-
-            else:
-                # Only Retry (no error text)
-                await query.edit_message_text(
-                    "Tap Retry:",
-                    reply_markup=retry_keyboard(f"retry_process_{category}")
-                )
-
+        record_id = insert_extracted_receipt(user_id, category, fields)
+        if record_id:
+            transaction_id = fields.get('Transaction ID', 'unknown')
+            # GST Bill type should allow PDF upload only
+            type_param = category if not category.startswith("gstbill") else "gstbill"
+            link = f"http://192.168.1.26:5000/voucher?transaction_id={transaction_id}&type={type_param}"
+            await query.edit_message_text(f"✅ Data saved.\n\n🌐 Fill voucher: {link}")
+            if user_id in user_images:
+                del user_images[user_id]
         else:
-            # Unsupported category -> offer to go back to UPI menu
-            await query.edit_message_text("Tap Retry:", reply_markup=retry_keyboard("retry_upi_menu"))
-
+            await query.edit_message_text("Tap Retry:", reply_markup=retry_keyboard(f"retry_process_{category}"))
     except Exception as e:
         logging.error(f"❌ Processing error: {e}")
-        await query.edit_message_text(
-            "Tap Retry:",
-            reply_markup=retry_keyboard(f"retry_process_{category}")
-        )
+        await query.edit_message_text("Tap Retry:", reply_markup=retry_keyboard(f"retry_process_{category}"))
 
 
+# ---------- Telegram Daily Status ----------
 def send_daily_status():
     status_text = get_last_24h_status()
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
@@ -349,7 +295,7 @@ def send_daily_status():
             logging.error(f"❌ Failed to send Telegram status to {chat_id}: {e}")
 
 
-# 👇 Add this at the end of main.py (before `if __name__ == "__main__"`):
+# ---------- Voucher Server ----------
 def start_voucher_server():
     thread = threading.Thread(
         target=run_voucher_app,
@@ -362,7 +308,7 @@ def start_voucher_server():
 # ---------- Main ----------
 if __name__ == "__main__":
     init_db()
-    start_voucher_server()  # ✅ Start the Flask voucher server
+    start_voucher_server()
 
     scheduler = BackgroundScheduler(timezone="Asia/Kolkata")
     scheduler.add_job(send_daily_status, "cron", hour=0, minute=0)
@@ -371,6 +317,6 @@ if __name__ == "__main__":
     app_telegram = ApplicationBuilder().token(BOT_TOKEN).build()
     app_telegram.add_handler(CommandHandler("start", start))
     app_telegram.add_handler(MessageHandler(filters.PHOTO, handle_image))
-    app_telegram.add_handler(CallbackQueryHandler(handle_callback))  # ✅ single unified callback
+    app_telegram.add_handler(CallbackQueryHandler(handle_callback))
     app_telegram.add_handler(MessageHandler(filters.TEXT & (~filters.COMMAND), start))
     app_telegram.run_polling()

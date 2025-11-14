@@ -7,3 +7,6 @@ reportlab
 flask
 psycopg2-binary
 word2number
+
+
+
