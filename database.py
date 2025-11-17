@@ -9,10 +9,10 @@ load_dotenv()
 
 # === Database Configuration ===
 DATABASE_CONFIG = {
-    'host': os.getenv("DB_HOST", 'bcpostgressqlserver12.postgres.database.azure.com'),
+    'host': os.getenv("DB_HOST", '192.168.1.140'),
     'database': os.getenv("DB_NAME", 'Bfl_ocr'),
-    'user': os.getenv("DB_USER", 'Vertoxlabs'),
-    'password': os.getenv("DB_PASSWORD", 'Vtx@mru@#5951#new'),
+    'user': os.getenv("DB_USER", 'vertoxl'),
+    'password': os.getenv("DB_PASSWORD", 'vertoxlabs'),
 }
 
 def init_db():

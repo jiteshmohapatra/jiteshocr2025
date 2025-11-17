@@ -8,5 +8,15 @@ flask
 psycopg2-binary
 word2number
 
+# OCR Libraries
+pytesseract==0.3.10
+Pillow==10.4.0
+opencv-python==4.10.0.84
+numpy==1.26.4
+
+# Alternative OCR option (uncomment if you want to use EasyOCR instead of Tesseract)
+# easyocr==1.7.1
+# torch==2.5.1
+# torchvision==0.20.1
 
 

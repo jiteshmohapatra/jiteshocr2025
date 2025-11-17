@@ -24,10 +24,10 @@ LOGO_PATH = "static/logo.png"
 
 # Database Config
 DATABASE_CONFIG = {
-    'host': 'bcpostgressqlserver12.postgres.database.azure.com',
+    'host': '192.168.1.140',
     'database': 'Bfl_ocr',
-    'user': 'Vertoxlabs',
-    'password': 'Vtx@mru@#5951#new',
+    'user': 'vertoxl',
+    'password': 'vertoxlabs',
 }
 
 # Logging
@@ -374,7 +374,7 @@ def send_telegram_notification(transaction_id, account_name, amount):
     try:
         # Get BOT_TOKEN from environment or hardcode it
         BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "YOUR_BOT_TOKEN_HERE")
-        CHAT_IDS = [-1002550870686]  # Your existing chat IDs from main.py
+        CHAT_IDS = [-1003283341507]  # Your existing chat IDs from main.py
         
         message = (
             f"✅ **Justification Letter Generated**\n"
@@ -410,7 +410,7 @@ def send_gst_bill_notification(transaction_id, account_name, amount):
     try:
         # Get BOT_TOKEN from environment or hardcode it
         BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "YOUR_BOT_TOKEN_HERE")
-        CHAT_IDS = [-1002550870686]  # Your existing chat IDs from main.py
+        CHAT_IDS = [-1003283341507]  # Your existing chat IDs from main.py
         
         message = (
             f"✅ **GST Bill Generated**\n"

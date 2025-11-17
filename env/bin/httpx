@@ -1,4 +1,4 @@
-#!/home/webdev/testing_receipt/env/bin/python3
+#!/home/bflsys34/OCR_New2025/env/bin/python3
 # -*- coding: utf-8 -*-
 import re
 import sys
